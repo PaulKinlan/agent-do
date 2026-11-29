@@ -1,6 +1,62 @@
 # agent-do API Reference
 
-Complete API reference for the `agent-do` package -- a provider-agnostic autonomous agent loop built on the Vercel AI SDK.
+Complete API reference for the `agent-do` package — a provider-agnostic autonomous agent loop built on the Vercel AI SDK.
+
+> **Generated TypeDoc API:** Run `npm run docs` to build full TypeScript API documentation into `docs/api/` (gitignored).
+
+## Package entry points
+
+| Import path | Purpose |
+|---|---|
+| `agent-do` | Main Node entry: `createAgent`, loops, tools, stores, sandboxes, skills, policies, routines, MCP, orchestrator, usage, scheduled tasks |
+| `agent-do/testing` | `createMockModel` (`MockModelOptions`, `MockResponse`) |
+| `agent-do/eval` | `defineEval`, `runEvals`, `evaluateAssertion` and eval result/assertion types |
+| `agent-do/prompts` | `buildSystemPrompt`, `interpolate`, `builtinTemplates`, `builtinSections`, `roleSections` |
+| `agent-do/stores` | `MemoryStore`, `FileEntry`, `SearchOptions` |
+| `agent-do/stores/in-memory` | `InMemoryMemoryStore` (standalone subpath without pulling filesystem/node deps) |
+| `agent-do/stores/filesystem` | `FilesystemMemoryStore` |
+| `agent-do/browser` | Browser-safe portable subset (`runAgentLoop`, `streamAgentLoop`, `buildOnStepEnd`, routines, `matchesCron`, `validateScheduledTasks`, `mountRemoteMcpServers`) |
+
+## Main exports (`agent-do`)
+
+| Export | Type | Description |
+|---|---|---|
+| `createAgent` | `(config: AgentConfig) => Agent` | Create an agent with `run()`, `runWithResult()`, `stream()`, and `abort()` |
+| `runAgentLoop` | `(config, task, context?, history?) => Promise<RunResult>` | Run the loop directly (lower-level) |
+| `streamAgentLoop` | `(config, task, context?, history?) => AsyncGenerator<ProgressEvent>` | Stream the loop directly (lower-level) |
+| `createWorkspaceTools` | `(workingDir, opts?) => ToolSet` | Project file tools (`read_file`, `write_file`, `edit_file`, `list_directory`, `delete_file`, `grep_file`, `find_files`) + deny list |
+| `createMemoryTools` | `(store: MemoryStore, agentId, opts?) => ToolSet` | Agent private scratchpad (`memory_read`, `memory_write`, `memory_list`, `memory_delete`, `memory_search`) |
+| `createShellTool` | `(sandbox: SandboxApi, opts?) => ToolSet` | Single shell tool (default name `bash`) wired to a required `SandboxApi` ([`sandbox.md`](sandbox.md)) |
+| `SandboxBackedMemoryStore` | class | Adapt a `SandboxApi` into a `MemoryStore` |
+| `createHostSandbox` | `(opts?) => SandboxApi` | Direct passthrough to host — **not a security boundary**. Forwards allowlisted env (`inheritEnv: true` opts out) |
+| `createJustBashSandbox` | `(opts?) => Promise<SandboxApi>` | Wrap a [vercel-labs/just-bash](https://github.com/vercel-labs/just-bash) `Sandbox` |
+| `wrapJustBashSandbox` | `(instance) => SandboxApi` | Wrap an externally-constructed just-bash instance |
+| `createSkillTools` | `(store: SkillStore, opts?) => ToolSet` | Create skill management tools |
+| `buildSkillsPrompt` | `(skills: Skill[], opts?) => string` | Build a system prompt section from skills |
+| `buildSkillUsageInstruction` | `() => string` | Build usage guidance for skill tools |
+| `parseSkillMd` | `(content, id?) => Skill` | Parse a `SKILL.md` with YAML frontmatter |
+| `resolveSkillsMode` | `(skills, mode?, threshold?) => 'full' \| 'manifest'` | Resolve eager vs lazy skill prompt injection mode |
+| `InMemorySkillStore` | class | In-memory reference implementation of `SkillStore` |
+| `createPolicy` / `parsePolicyMd` / `buildPoliciesPrompt` | functions | Create, parse, and render operator-authored `Policy` modules |
+| `InMemoryPolicyStore` | class | In-memory reference implementation of `PolicyStore` |
+| `parseRoutineMd` / `interpolateRoutine` / `createRoutineTools` | functions | Parse `ROUTINE.md`, fill `{{arg}}` placeholders, and build routine tools |
+| `InMemoryRoutineStore` / `FilesystemRoutineStore` | classes | Routine storage backends |
+| `mountMcpServers` / `namespacedToolName` / `MCP_TOOL_PREFIX` | function / const | Mount stdio/HTTP/SSE MCP servers with `mcp__<server>__<tool>` namespacing |
+| `InMemoryMemoryStore` | class | In-memory store (testing/prototyping) |
+| `FilesystemMemoryStore` | class | Node.js filesystem store (persistent, path-traversal safe, optional locking) |
+| `acquireFileLock` / `withFileLock` | functions | Opt-in cross-process sidecar file locking (`O_CREAT\|O_EXCL`) |
+| `matchesCron` / `validateScheduledTasks` | functions | 5-field cron matcher and task-config validator |
+| `readStatus` / `writeStatus` / `recordRun` / `runScheduledTask` | functions | Lock-protected scheduled task execution and durable status tracking |
+| `createOrchestrator` | `(config: OrchestratorConfig) => Orchestrator` | Create a multi-agent orchestrator (master + workers + shared budget) |
+| `normaliseToolResult` / `isToolResult` | functions | Coerce/check structured `ToolResult` values |
+| `wrapForModel` | `(body, opts) => WrappedContent` | Frame text in `<tool_output>`, redact injection markers, cap bytes |
+| `sanitiseUntrustedText` | `(body) => SanitisedUntrustedText` | Redact injection markers and escape boundary tags without adding a frame |
+| `parseSlashCommand` / `unknownSlashCommandMessage` / `validateSlashCommands` | functions | Deterministic `/<name>` slash-command routing helpers |
+| `evaluatePermission` | `(toolName, args, config) => Promise<boolean>` | Evaluate a permission check |
+| `UsageTracker` | class | Track usage and costs within or across runs |
+| `estimateCost` | `(model, input, output, pricing?) => number` | Estimate cost in USD |
+| `DEFAULT_PRICING` | `PricingTable` | Built-in pricing for 50+ models |
+| `resetPricingWarnings` | `() => void` | Reset the warned-unknown-model cache |
 
 ## Core
 
@@ -18,7 +74,7 @@ Create an Agent instance from configuration. Returns an agent with `run()` and `
 
 ---
 
-### `runAgentLoop(config: AgentConfig, task: string, context?: string): Promise<RunResult>`
+### `runAgentLoop(config: AgentConfig, task: string, context?: string, history?: ConversationMessage[]): Promise<RunResult>`
 
 Run the agent loop directly and return the final result. This is the lower-level API that `Agent.run()` wraps.
 
@@ -29,12 +85,13 @@ Run the agent loop directly and return the final result. This is the lower-level
 | `config` | `AgentConfig` | Agent configuration |
 | `task` | `string` | The task/prompt to execute |
 | `context` | `string` | Optional additional context appended to system prompt |
+| `history` | `ConversationMessage[]` | Optional prior conversation turns |
 
 **Returns:** `Promise<RunResult>`
 
 ---
 
-### `streamAgentLoop(config: AgentConfig, task: string, context?: string): AsyncGenerator<ProgressEvent>`
+### `streamAgentLoop(config: AgentConfig, task: string, context?: string, history?: ConversationMessage[]): AsyncGenerator<ProgressEvent>`
 
 Stream the agent loop, yielding progress events as the agent works. This is the lower-level API that `Agent.stream()` wraps.
 
@@ -45,6 +102,7 @@ Stream the agent loop, yielding progress events as the agent works. This is the 
 | `config` | `AgentConfig` | Agent configuration |
 | `task` | `string` | The task/prompt to execute |
 | `context` | `string` | Optional additional context appended to system prompt |
+| `history` | `ConversationMessage[]` | Optional prior conversation turns |
 
 **Returns:** `AsyncGenerator<ProgressEvent>`
 
@@ -61,20 +119,36 @@ Full configuration for creating an agent.
 | `id` | `string` | required | Unique agent identifier |
 | `name` | `string` | required | Human-readable agent name |
 | `model` | `LanguageModel` | required | Vercel AI SDK language model instance |
-| `systemPrompt` | `string` | `undefined` | Raw system prompt (e.g. CLAUDE.md content) |
+| `systemPrompt` | `string` | `undefined` | Raw system prompt (e.g. `CLAUDE.md` content) |
 | `tools` | `ToolSet` | `undefined` | Vercel AI SDK tools available to the agent |
+| `mcpServers` | `McpServerConfig[]` | `undefined` | External MCP servers mounted for each run (`mcp__<server>__<tool>`) |
 | `skills` | `SkillStore` | `undefined` | Skill store for dynamic skill loading |
+| `allowSkillInstall` | `boolean` | `false` | Expose privileged `install_skill` tool to the model |
+| `skillsMode` | `'full' \| 'manifest' \| 'auto'` | `'auto'` | How installed skills inject into the system prompt |
+| `skillsManifestThreshold` | `number` | `32768` | Byte threshold flipping `'auto'` mode from `'full'` to `'manifest'` |
+| `routines` | `RoutineStore` | `undefined` | Named routine procedures (`list_routines`, `run_routine`) |
+| `allowRoutineSave` | `boolean` | `false` | Expose privileged `save_routine` tool to the model |
+| `policies` | `Policy[]` | `undefined` | Operator-authored typed system-prompt modules (`<policy>…</policy>`) |
+| `scheduledTasks` | `ScheduledTask[]` | `undefined` | Declarative cron-driven runs validated at `createAgent()` time |
+| `slashCommands` | `Record<string, Agent>` | `undefined` | Deterministic pre-model `/<name>` sub-agent dispatch map |
 | `maxIterations` | `number` | `20` | Maximum outer loop iterations |
-| `innerStepLimit` | `number` | `5` | Maximum tool calls per single streamText call |
-| `hooks` | `AgentHooks` | `undefined` | Lifecycle hooks (see AgentHooks) |
+| `innerStepLimit` | `number` | `5` | Maximum tool calls per single `streamText` call |
+| `hooks` | `AgentHooks` | `undefined` | Lifecycle hooks (see `AgentHooks`) |
 | `permissions` | `PermissionConfig` | `undefined` | Permission configuration for tool calls |
 | `usage` | `object` | `undefined` | Usage tracking and spending limits |
 | `usage.enabled` | `boolean` | `true` | Whether to track usage |
 | `usage.pricing` | `PricingTable` | `DEFAULT_PRICING` | Custom pricing table |
+| `usage.tracker` | `UsageTracker` | `undefined` | Inject a caller-owned tracker to share one budget across agents |
 | `usage.limits.perRun` | `number` | `undefined` | Max cost in USD per run |
 | `usage.limits.perDay` | `number` | `undefined` | Max cost in USD per day |
+| `usage.hardLimitMultiplier` | `number` | `1.25` | Mid-step hard abort multiplier (`perRun × hardLimitMultiplier`) |
 | `usage.onLimitExceeded` | `(event) => Promise<boolean>` | `undefined` | Callback when a limit is exceeded. Return `true` to continue anyway. |
+| `toolLimits` | `{ maxToolCalls?: number; maxToolCallsPerIteration?: number }` | `undefined` | Per-run and per-iteration tool call caps |
 | `signal` | `AbortSignal` | `undefined` | Abort signal for cancellation |
+| `emitFullResult` | `boolean` | `false` | Include raw `toolResult` on `tool-result` progress events |
+| `historyKeepWindow` | `number` | `1` | Recent outer iterations whose `<tool_output>` bodies stay verbatim (`Infinity` keeps all) |
+| `providerOptions` | `ProviderOptions` | `undefined` | Provider-specific options forwarded to every `streamText` call |
+| `debug` | `DebugConfig` | `undefined` | Structured debug/observability event configuration |
 
 ---
 
@@ -86,8 +160,9 @@ Agent instance returned by `createAgent()`.
 |-----------------|------|-------------|
 | `id` | `readonly string` | Agent identifier |
 | `name` | `readonly string` | Agent name |
-| `run(task, context?)` | `(task: string, context?: string) => Promise<string>` | Run the agent to completion, return final text |
-| `stream(task, context?)` | `(task: string, context?: string) => AsyncIterable<ProgressEvent>` | Stream progress events as the agent works |
+| `run(task, context?, history?)` | `(task: string, context?: string, history?: ConversationMessage[]) => Promise<string>` | Run the agent to completion, return final text |
+| `runWithResult(task, context?, history?)` | `(task: string, context?: string, history?: ConversationMessage[]) => Promise<RunResult>` | Run the agent and return full `RunResult` (text + usage ledger) |
+| `stream(task, context?, history?)` | `(task: string, context?: string, history?: ConversationMessage[]) => AsyncIterable<ProgressEvent>` | Stream progress events as the agent works |
 | `abort()` | `() => void` | Abort the current run |
 
 ---
@@ -98,11 +173,16 @@ Events emitted during agent execution (via `stream()`).
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `type` | `'thinking' \| 'tool-call' \| 'tool-result' \| 'text' \| 'step-complete' \| 'done' \| 'error'` | Event type |
+| `type` | `'thinking' \| 'tool-call' \| 'tool-result' \| 'text' \| 'step-complete' \| 'done' \| 'error' \| 'debug'` | Event type |
 | `content` | `string` | Text content or status message |
-| `toolName` | `string?` | Tool name (for tool-call/tool-result) |
-| `toolArgs` | `unknown?` | Tool arguments (for tool-call) |
-| `toolResult` | `unknown?` | Tool result (for tool-result) |
+| `toolName` | `string?` | Tool name (for `tool-call`/`tool-result`) |
+| `toolArgs` | `unknown?` | Tool arguments (for `tool-call`) |
+| `toolResult` | `unknown?` | Full raw tool result (only when `emitFullResult: true`) |
+| `summary` | `string?` | Human-readable summary on `tool-result` events |
+| `data` | `Record<string, unknown>?` | Structured metadata on `tool-result` events |
+| `blocked` | `boolean?` | `true` when `tool-result` represents a blocked/denied operation |
+| `providerExecuted` | `boolean?` | `true` when executed server-side by the model provider |
+| `debug` | `DebugEvent?` | Structured debug payload (only when `type === 'debug'`) |
 | `step` | `number?` | Current step number |
 | `totalSteps` | `number?` | Total steps configured |
 
@@ -466,7 +546,7 @@ Built-in pricing table with prices per 1M tokens in USD. Covers Anthropic, OpenA
 
 Exported from `agent-do/testing`.
 
-### `createMockModel(options: MockModelOptions): MockLanguageModelV3`
+### `createMockModel(options: MockModelOptions): MockLanguageModelV4`
 
 Create a mock `LanguageModel` that returns predetermined responses. Works with both `streamText()` and `generateText()` from the Vercel AI SDK.
 
@@ -487,4 +567,137 @@ Create a mock `LanguageModel` that returns predetermined responses. Works with b
 | Field | Type | Description |
 |-------|------|-------------|
 | `text` | `string?` | Text response |
-| `toolCalls` | `Array<{ toolName: string; args: Record<string, unknown> }>?` | Tool calls to simulate |
+| `toolCalls` | `Array<{ toolName: string; args: Record<string, unknown>; providerExecuted?: boolean }>?` | Tool calls to simulate |
+| `providerToolResults` | `Array<{ toolName: string; result: unknown; isError?: boolean }>?` | Simulated server-side results for `providerExecuted` calls |
+
+---
+
+## Policies, Routines, Slash Commands, MCP, Orchestration & Scheduling
+
+### Policies
+
+| Export | Description |
+|---|---|
+| `createPolicy(input: PolicyInput): Policy` | Create a typed `Policy` from `{ id, type, content }` or `{ id, type, source }` |
+| `parsePolicyMd(content: string, id?: string): Policy` | Parse a `POLICY.md` document with YAML frontmatter |
+| `buildPoliciesPrompt(policies: Policy[]): string` | Render `## Policies` with `<policy>` wrappers |
+| `InMemoryPolicyStore` | In-memory `PolicyStore` (`install`, `list`, `get`, `remove`) |
+
+### Routines
+
+| Export | Description |
+|---|---|
+| `parseRoutineMd(content: string, id?: string): Routine` | Parse a `ROUTINE.md` document with YAML frontmatter |
+| `interpolateRoutine(routine: Routine, inputs: Record<string, string>): string` | Fill `{{arg}}` placeholders |
+| `createRoutineTools(store: RoutineStore, opts?: CreateRoutineToolsOptions): ToolSet` | Create `list_routines` / `run_routine` (and `save_routine` if opted in) |
+| `InMemoryRoutineStore` / `FilesystemRoutineStore` | In-memory and persistent filesystem `RoutineStore` backends |
+
+### Slash commands
+
+| Export | Description |
+|---|---|
+| `parseSlashCommand(input: string)` | Returns `{ name, rest } \| null` for `/<name>` task inputs |
+| `unknownSlashCommandMessage(name: string, commands: Record<string, Agent>): string` | Format the available-commands listing |
+| `validateSlashCommands(commands: Record<string, Agent>): string \| null` | Validate command keys and single-hop sub-agent rules |
+
+### Multi-agent orchestration
+
+| Export | Description |
+|---|---|
+| `createOrchestrator(config: OrchestratorConfig): Orchestrator` | Create a master + worker orchestrator (`delegate_task`, `list_agents`, `get_agent_status`, shared `UsageTracker` when master sets `usage.limits`) |
+| `SubAgentUsage` | Sub-agent spend (`inputTokens`, `outputTokens`, `estimatedCost`, `steps`) surfaced on `delegate_task` `data.workerUsage` |
+
+### MCP (Model Context Protocol)
+
+| Export | Description |
+|---|---|
+| `mountMcpServers(servers: McpServerConfig[]): Promise<MountedMcpServers>` | Mount stdio / HTTP / SSE MCP servers and return namespaced tools plus `close()` |
+| `namespacedToolName(server: string, tool: string): string` | Build `mcp__<server>__<tool>` identifier |
+| `MCP_TOOL_PREFIX` | `'mcp__'` prefix constant |
+
+### Scheduled tasks
+
+| Export | Description |
+|---|---|
+| `matchesCron(expr: string, date: Date): boolean` | Evaluate 5-field numeric cron expressions |
+| `validateScheduledTasks(config: ScheduledTasksConfig): string \| null` | Validate task IDs, cron expressions, and payloads |
+| `runScheduledTask(taskId, options)` | Execute a task under the `#15` file lock and record status |
+| `readStatus` / `writeStatus` / `recordRun` | Read/write `<memoryDir>/scheduler-status.json` |
+
+---
+
+## Eval exports (`agent-do/eval`)
+
+| Export | Type | Description |
+|---|---|---|
+| `defineEval` | `(config: EvalSuiteConfig) => EvalSuiteConfig` | Define an eval suite (type-safe helper) |
+| `runEvals` | `(suite, options?) => Promise<EvalResult>` | Run an eval suite and return results |
+| `evaluateAssertion` | `(assertion, result, judgeModel?) => Promise<AssertionResult>` | Evaluate a single assertion |
+| `EvalSuiteConfig` | type | Eval suite definition (name, model, cases) |
+| `EvalCase` | type | Single eval test case (input, assertions) |
+| `Assertion` | type | Union of all 13 assertion types |
+| `EvalResult` | type | Full eval result with provider breakdowns |
+| `CaseResult` | type | Result of a single eval case |
+
+---
+
+## Prompt exports (`agent-do/prompts`)
+
+| Export | Type | Description |
+|---|---|---|
+| `buildSystemPrompt` | `(options: BuildSystemPromptOptions) => string` | Compose a system prompt from templates, sections, and variables |
+| `interpolate` | `(template: string, variables: Record<string, string>) => string` | Simple `{{variable}}` replacement |
+| `builtinTemplates` | object | Preconfigured templates: `assistant`, `coder`, `researcher`, `reviewer`, `writer`, `planner` |
+| `builtinSections` | object | Reusable sections: `identity`, `memoryManagement`, `fileTools`, `efficiency`, etc. |
+| `roleSections` | object | Role-specific sections: `codingApproach`, `researchApproach`, `reviewApproach`, `writingApproach`, `planningApproach` |
+
+---
+
+## Store exports (`agent-do/stores`) & file locking
+
+| Export | Import path | Description |
+|---|---|---|
+| `MemoryStore` / `FileEntry` / `SearchOptions` | `agent-do/stores` | Storage interfaces |
+| `InMemoryMemoryStore` | `agent-do`, `agent-do/stores/in-memory` | In-memory store for testing/prototyping (data lost on exit) |
+| `FilesystemMemoryStore` | `agent-do`, `agent-do/stores/filesystem` | Node.js filesystem store (persistent, path-traversal safe, optional locking) |
+| `SandboxBackedMemoryStore` | `agent-do` | Adapts a `SandboxApi` connector into a `MemoryStore` |
+| `acquireFileLock` / `withFileLock` | `agent-do` | Cross-process sidecar file locking (`FileLockOptions`, `LockHandle`, `LockAdapter`) |
+
+---
+
+## Browser entry (`agent-do/browser`)
+
+Portable subset free of `node:` built-ins:
+
+- `runAgentLoop`, `streamAgentLoop`, `buildOnStepEnd`
+- `createRoutineTools`, `InMemoryRoutineStore`, `interpolateRoutine`, `parseRoutineMd`
+- `matchesCron`, `validateScheduledTasks`
+- `mountRemoteMcpServers` (HTTP/SSE only; refuses `stdio`), `MCP_TOOL_PREFIX`, `namespacedToolName`
+
+---
+
+## Key types summary
+
+| Type | Description |
+|---|---|
+| `AgentConfig` | Full agent configuration (model, tools, hooks, permissions, usage, policies, routines, slashCommands, debug) |
+| `Agent` | Agent instance with `id`, `name`, `run()`, `runWithResult()`, `stream()`, `abort()` |
+| `ProgressEvent` | Event emitted during streaming |
+| `DebugConfig` / `DebugEvent` | Structured observability config and per-channel event union |
+| `RunResult` | Result of `runWithResult()` / `runAgentLoop()` with text, usage, steps, aborted flag |
+| `AgentHooks` | Lifecycle hook callbacks |
+| `PermissionConfig` | Permission mode, per-tool overrides, callback |
+| `Skill` / `SkillStore` | Skill definition and storage interface |
+| `Policy` / `PolicyStore` | Operator-authored policy module and storage interface |
+| `Routine` / `RoutineStore` | Named routine definition and storage interface |
+| `RunUsage` / `UsageRecord` | Usage summary and per-step records |
+| `SubAgentUsage` | Sub-agent spend surfaced on a `delegate_task` tool result |
+| `HookDecision` | Return value from hooks to control execution |
+| `PricingTable` | Model pricing lookup (per 1M tokens) |
+| `ProviderOptions` | Provider-specific options map forwarded to model calls |
+| `MemoryStore` / `FileEntry` | Storage interface and file/directory entry |
+| `SandboxApi` | Pluggable sandbox contract (Flue-shaped) — see [`sandbox.md`](sandbox.md) |
+| `FileStat` / `ExecOptions` / `ExecResult` | Shapes returned by `SandboxApi` methods |
+| `ConversationMessage` | User/assistant message for conversation history |
+| `Orchestrator` / `OrchestratorConfig` | Multi-agent orchestration types |
+| `BuildSystemPromptOptions` / `SectionFn` / `PromptTemplate` | Prompt builder types (`agent-do/prompts`) |
