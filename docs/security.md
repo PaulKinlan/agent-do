@@ -157,3 +157,50 @@ What that buys, and what it does not:
   file into `agent-do` would supply — and gating it would make shellm pointless.
 - **Failing to write the store is not fatal.** The run the operator just authorised proceeds with a warning
   saying the decision could not be remembered. A read-only home would otherwise turn a security check into an outage.
+
+## Working-directory boundary, deny list, and CLI trust gates
+
+### No sandbox within `--cwd`
+
+`agent-do` is **not sandboxed within its working directory**: when file tools are enabled, the agent can read, write, edit, and delete files under `--cwd` (defaulting to the current directory). Path-traversal guards prevent escaping that root, but within that scope a misbehaving prompt or unintended tool call can cause permanent data loss. There is no undo.
+
+- **`--read-only`** blocks writes, deletes, and edits — but the agent can still **read, list, and grep** every file in `--cwd` and send its contents to the model provider.
+- **`--no-tools`** disables all file access entirely (including reads). Use this when a directory holds secrets you do not want exposed.
+- **Adaptive CLI stderr warning:** the CLI prints a one-line warning to stderr on every run with file tools enabled so the blast radius is visible up front. The warning text adapts to the resolved configuration (read-only vs full read/write), and a saved agent's `noTools` / `readOnly` settings win over CLI flags so you do not get a misleading "no tools" warning when a saved config silently re-enables them.
+
+Before running `agent-do` (especially the CLI):
+
+- Understand what the agent will do before it runs — review the task and system prompt carefully.
+- Run with `--read-only` to prevent writes, deletes, and edits while still letting the agent reason about files.
+- Run with `--no-tools` to disable all file access entirely (including reads).
+- Always work in a directory you are comfortable giving the agent full access to.
+- Keep important files backed up or under version control.
+
+### Built-in deny list & layering
+
+Workspace tools (`createWorkspaceTools` and the CLI) apply a gitignore-style deny list at the file-tool layer:
+
+- **Reads blocked:** `.env*`, `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*`, `.ssh/**`, `.aws/**`, `.gcloud/**`, `.kube/**`, `.git/objects/**`, `.git/hooks/**`.
+- **Writes blocked** (all of the above plus): `.git/**`, `node_modules/**`, and execution-surface configs matched at any depth — `.github/workflows/**`, `.github/actions/**`, `.vscode/**`, `.devcontainer/**`, `.devcontainer.json`, `.claude/**`, `.cursor/**`, `.husky/**`, `.mcp.json` — because writing them lets an agent grant itself persistence (CI workflows with repo secrets, editor/devcontainer lifecycle hooks, git hooks, agent hooks, MCP servers). Reads of `node_modules/**` and `.git/HEAD` stay allowed.
+
+Layering rules (see [`docs/providers-and-tools.md`](providers-and-tools.md#sensitive-file-deny-list) and [`docs/sandbox.md`](sandbox.md#agent-doignore-and-sandboxed-workspace-tools)):
+
+- `--exclude 'secrets/**,*.cred'` — operator-supplied patterns; negations such as `--exclude '!.env'` explicitly re-open defaults.
+- `.agent-doignore` at the workspace root — workspace-supplied file; can **add** restrictions only (a `!` line relaxes only the file's own patterns, never the built-in defaults or `--exclude`). Skipped automatically when `{ sandbox }` is set.
+- `--include-sensitive` — operator flag opting out of built-in defaults (and allowing workspace-internal symlinks resolving outside `--cwd`). `.agent-doignore` and `--exclude` still apply.
+- Blocked ops log `[blocked]` with the matched rule in `--verbose` mode; the model never sees the matched rule name.
+
+### Script mode (`run <path> --script`)
+
+`agent-do run <arg>` resolves saved-agent names by default. Importing a local JS/TS file runs top-level code with your user privileges, so `--script` is required as an explicit speed bump:
+
+- Path must resolve inside `--cwd` (symlinks and `..` escapes rejected after canonicalisation).
+- Only `.js` / `.mjs` / `.cjs` / `.ts` / `.mts` / `.cts` regular files are accepted.
+- Prints path, byte size, and SHA-256 prefix and prompts `Continue? [y/N]` (`-y`/`--yes` skips the prompt for non-TTY/CI runs, without implying `--trust-agent-config`).
+
+### Soft store hooks and instruction-tier gating
+
+- `FilesystemMemoryStore` supports `readOnly: true` and `onBeforeWrite(agentId, canonicalPath, operation)` (soft policy hooks, not an OS boundary).
+- `allowSkillInstall` and `allowRoutineSave` default to `false` so a prompt-injected agent cannot persist new system-tier skills or named routines across runs.
+- `policies` are operator-authored only — there is no LLM-facing `install_policy` tool, and neither `SkillSearchResult` nor `PolicyStore` exposes a `url` field (SSRF #34 protection).
+- See [`../THREAT_MODEL.md`](../THREAT_MODEL.md) for the full asset/boundary inventory and [`../SECURITY.md`](../SECURITY.md) for vulnerability reporting.
