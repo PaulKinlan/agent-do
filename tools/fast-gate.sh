@@ -178,10 +178,13 @@ if [ "${#EXPLICIT[@]}" -eq 0 ]; then
   MB=$(git -C "$ROOT" merge-base "$BASE" HEAD) || { echo "fast-gate: cannot merge-base $BASE..HEAD" >&2; exit 1; }
   # Committed, uncommitted and untracked all count. A selector that MISSES a file you just wrote is the
   # defect this script exists to prevent, so over-inclusion is deliberate.
-  mapfile -t CHANGED < <( { git -C "$ROOT" diff --name-only "$MB"..HEAD
-                            git -C "$ROOT" diff --name-only
-                            git -C "$ROOT" ls-files --others --exclude-standard; } 2>/dev/null \
-                          | sed '/^$/d' | sort -u )
+  CHANGED=()
+  while IFS= read -r _line; do
+    [ -n "$_line" ] && CHANGED+=("$_line")
+  done < <( { git -C "$ROOT" diff --name-only "$MB"..HEAD
+              git -C "$ROOT" diff --name-only
+              git -C "$ROOT" ls-files --others --exclude-standard; } 2>/dev/null \
+            | sed '/^$/d' | sort -u )
 else
   CHANGED=("${EXPLICIT[@]}")
 fi
@@ -228,11 +231,15 @@ done
 
 # --- fail loudly on anything unmapped, BEFORE running a subset that would look green -------------------
 if [ "${#UNMAPPED[@]}" -gt 0 ]; then
-  # mapfile, NOT `for f in $(...)`: an unquoted substitution word-SPLITS a changed path containing a space
+  # while IFS= read -r, NOT `for f in $(...)`: an unquoted substitution word-SPLITS a changed path containing a space
   # and pathname-EXPANDS one containing * ? or [, so a single changed file could be reported as several
   # unmapped paths, or as paths that never changed (e.g. `--changed 'src/*.ts'` against a real checkout).
+  # Portable across bash 3.2 (macOS) and bash 4+/5+ (Linux).
   # ~/fleet/remote/check-coverage.py harvests these lines into the cached fast record.
-  mapfile -t UNMAPPED_UNIQ < <(printf '%s\n' "${UNMAPPED[@]}" | sort -u)
+  UNMAPPED_UNIQ=()
+  while IFS= read -r _line; do
+    UNMAPPED_UNIQ+=("$_line")
+  done < <(printf '%s\n' "${UNMAPPED[@]}" | sort -u)
   for f in "${UNMAPPED_UNIQ[@]}"; do echo "fast-gate: unmapped: $f"; done
   echo "fast-gate: FAIL - ${#UNMAPPED[@]} changed file(s) map to no suite in tools/suite-map.tsv." >&2
   echo "fast-gate: a changed module that maps to zero suites is exactly the false-green case fleet-1n0z" >&2
@@ -244,7 +251,11 @@ if [ "${#UNMAPPED[@]}" -gt 0 ]; then
   exit 1
 fi
 
-mapfile -t SELECTED < <(printf '%s\n' ${SELECTED[@]+"${SELECTED[@]}"} | sed '/^$/d' | sort -u)
+_SELECTED_UNIQ=()
+while IFS= read -r _line; do
+  [ -n "$_line" ] && _SELECTED_UNIQ+=("$_line")
+done < <(printf '%s\n' ${SELECTED[@]+"${SELECTED[@]}"} | sed '/^$/d' | sort -u)
+SELECTED=(${_SELECTED_UNIQ[@]+"${_SELECTED_UNIQ[@]}"})
 
 if [ "${#SELECTED[@]}" -eq 0 ]; then
   echo "fast-gate: no suites affected by ${#CHANGED[@]} changed file(s) (${EXEMPT_COUNT} exempt)"
@@ -260,9 +271,33 @@ TMP=$(mktemp -d)
 CHILD_PIDS=()
 CLEANED=0
 HAVE_SETSID=0
+SETSID_MODE=""
 HAVE_PROC=0
-command -v setsid >/dev/null 2>&1 && HAVE_SETSID=1
-[ -r /proc/self/stat ] && HAVE_PROC=1
+HAVE_PROC_TABLE=0
+if command -v setsid >/dev/null 2>&1; then
+  HAVE_SETSID=1
+  SETSID_MODE=setsid
+elif command -v perl >/dev/null 2>&1; then
+  HAVE_SETSID=1
+  SETSID_MODE=perl
+elif command -v python3 >/dev/null 2>&1; then
+  HAVE_SETSID=1
+  SETSID_MODE=python3
+fi
+run_setsid() {
+  case "$SETSID_MODE" in
+    setsid)  setsid "$@" ;;
+    perl)    perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or exit 127' -- "$@" ;;
+    python3) python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' "$@" ;;
+    *)       return 127 ;;
+  esac
+}
+if [ -r /proc/self/stat ]; then
+  HAVE_PROC=1
+  HAVE_PROC_TABLE=1
+elif [ -x /bin/ps ] && command -v python3 >/dev/null 2>&1; then
+  HAVE_PROC_TABLE=1
+fi
 
 # The reaper reads /proc and signals with the `kill` BUILTIN. That is deliberate, and it is the second fix in
 # this bead: the first version shelled out to `pgrep -P` and `pkill -s`, every failure swallowed by
@@ -270,13 +305,16 @@ command -v setsid >/dev/null 2>&1 && HAVE_SETSID=1
 # nothing exactly when the VM was busy — measured: two cases in tests/gates.test.ts failed in a gate run that
 # shared the VM with the merger's full gate, while the same suite passed on an idle VM, and the gate still left
 # descendants behind. A reaper whose failure mode is "quietly do nothing" is worse than none, so this one spawns
-# no process at all: it reads /proc with the shell's own builtins.
+# no process at all on Linux: it reads /proc with the shell's own builtins (falling back to /bin/ps + python3
+# os.getsid on /proc-less platforms like macOS).
 SELF_SID=0
 if [ "$HAVE_PROC" = 1 ]; then
   IFS= read -r _fg_stat < /proc/self/stat 2>/dev/null || _fg_stat=""
   _fg_rest=${_fg_stat##*) }
   IFS=' ' read -r _fg_state _fg_ppid _fg_pgrp _fg_sid _fg_junk <<<"$_fg_rest"
   SELF_SID=${_fg_sid:-0}
+elif [ "$HAVE_PROC_TABLE" = 1 ]; then
+  SELF_SID=$(python3 -c 'import os; print(os.getsid(0))' 2>/dev/null || echo 0)
 fi
 [ -n "$SELF_SID" ] || SELF_SID=0
 
@@ -285,17 +323,37 @@ fi
 PROC_TABLE=""
 build_proc_table() {
   local stat line pid rest out=""
-  for stat in /proc/[0-9]*/stat; do
-    [ -r "$stat" ] || continue
-    # 2>/dev/null BEFORE the input redirection: redirections are applied left to right, so a process that
-    # dies between the `-r` check above and this read would otherwise print its own warning to our stderr.
-    IFS= read -r line 2>/dev/null <"$stat" || continue
-    pid=${line%% *}
-    rest=${line##*) }
-    set -- $rest
-    out="$out$pid $2 $3 $4"$'\n'
-  done
-  PROC_TABLE=$out
+  if [ "$HAVE_PROC" = 1 ]; then
+    for stat in /proc/[0-9]*/stat; do
+      [ -r "$stat" ] || continue
+      # 2>/dev/null BEFORE the input redirection: redirections are applied left to right, so a process that
+      # dies between the `-r` check above and this read would otherwise print its own warning to our stderr.
+      IFS= read -r line 2>/dev/null <"$stat" || continue
+      pid=${line%% *}
+      rest=${line##*) }
+      set -- $rest
+      out="$out$pid $2 $3 $4"$'\n'
+    done
+    PROC_TABLE=$out
+  elif [ "$HAVE_PROC_TABLE" = 1 ]; then
+    PROC_TABLE=$(python3 -c '
+import os, subprocess
+try:
+    raw = subprocess.check_output(["/bin/ps", "-eo", "pid=,ppid=,pgid="], text=True)
+except Exception:
+    raw = ""
+for ln in raw.splitlines():
+    parts = ln.split()
+    if len(parts) != 3:
+        continue
+    pid = int(parts[0])
+    try:
+        sid = os.getsid(pid)
+    except OSError:
+        sid = 0
+    print(f"{parts[0]} {parts[1]} {parts[2]} {sid}")
+' 2>/dev/null || true)
+  fi
 }
 
 # Signal every process in session $3 (skipping $4 and the caller) plus the group each belongs to. The session is
@@ -325,7 +383,7 @@ kill_session() { # $1 = signal, $2 = caller pid, $3 = session id, $4 = pid to sp
 # the caller rather than left to be assumed.
 kill_tree() { # $1 = signal, $2 = pid
   local sig=$1 root=$2 kids="" line pid ppid ppid_row
-  if [ "$HAVE_PROC" != 1 ]; then
+  if [ "$HAVE_PROC_TABLE" != 1 ]; then
     kill "-$sig" "$root" 2>/dev/null || true
     return 0
   fi
@@ -344,12 +402,12 @@ kill_tree() { # $1 = signal, $2 = pid
 # Signal everything the suites left behind, in one /proc snapshot per pass.
 reap() { # $1 = signal name
   local pid sid
-  [ "$HAVE_PROC" = 1 ] && build_proc_table
-  for pid in "${CHILD_PIDS[@]:-}"; do
+  [ "$HAVE_PROC_TABLE" = 1 ] && build_proc_table
+  for pid in ${CHILD_PIDS[@]+"${CHILD_PIDS[@]}"}; do
     [ -n "$pid" ] || continue
     kill_tree "$1" "$pid"
   done
-  [ "$HAVE_PROC" = 1 ] || return 0
+  [ "$HAVE_PROC_TABLE" = 1 ] || return 0
   local f
   for f in "$TMP"/*.sid; do
     [ -f "$f" ] || continue
@@ -367,7 +425,7 @@ reap() { # $1 = signal name
 # Are any processes still alive in the sessions we started? Used by the teardown wait below.
 session_members_exist() {
   local line pid sid f
-  [ "$HAVE_PROC" = 1 ] || return 1
+  [ "$HAVE_PROC_TABLE" = 1 ] || return 1
   build_proc_table
   for f in "$TMP"/*.sid; do
     [ -f "$f" ] || continue
@@ -407,7 +465,7 @@ cleanup() {
   # measured, one pid on a run whose own scan found nothing even 1 s later (agent-do-qmx, P2 finding from the
   # pre-landing review). Bounded: at most ~1 s, and if `sleep` cannot spawn the loop simply stops waiting
   # rather than hanging, which is the old behaviour and not a new failure mode.
-  if [ "$HAVE_PROC" = 1 ]; then
+  if [ "$HAVE_PROC_TABLE" = 1 ]; then
     local waited=0
     while [ "$waited" -lt 10 ] && session_members_exist; do
       sleep 0.1
@@ -431,7 +489,7 @@ static_start=$(date +%s)
 # every `$( )` would be a new child of a shell mid-teardown.
 STATIC_RC=0
 if [ "$HAVE_SETSID" = 1 ]; then
-  setsid bash -c '
+  run_setsid bash -c '
     cd "$1" || exit 1
     echo $$ >"$3"
     eval "$2"
@@ -485,7 +543,7 @@ if [ "$HAVE_SETSID" = 1 ]; then
   # are the session id. RUNNER goes through the environment because it may carry arguments (`npx vitest run`),
   # which must keep splitting. Suites are passed last so the fixed paths above can be named positionally.
   # WORKERS_ARG travels the same way for the same reason.
-  RUNNER=$FAST_GATE_RUNNER WORKERS_ARG=$WORKERS_ARG setsid bash -c '
+  RUNNER=$FAST_GATE_RUNNER WORKERS_ARG=$WORKERS_ARG run_setsid bash -c '
     cd "$1" || exit 1
     echo $$ >"$2"
     # shellcheck disable=SC2086

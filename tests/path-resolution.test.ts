@@ -616,12 +616,27 @@ describe('realpathSafe on generated symlink graphs (agent-do-zuy)', { timeout: 1
     await fs.promises.symlink('end.txt', p('chain', 'short'));
     expect((await realpathSafe(sandboxWithoutRealpath(), p('chain', 'short'), nodePath)).ok).toBe(true);
 
-    // On a connector that canonicalises, the same chain is ONE attestation, so it resolves - and this is
-    // asserted deliberately: the budget does not refuse a long chain here, and a spec that said it did
-    // would be wrong about the shipped connector.
-    const hostResult = await realpathSafe(sandbox(), p(...long.split('/')), nodePath);
-    expect(hostResult.ok, 'a 40-link chain is canonicalised by the connector in one call').toBe(true);
-    expect(okPath(hostResult)).toBe(p('chain', 'end.txt'));
+    // On a connector that canonicalises, a chain the PLATFORM accepts is ONE attestation, so it resolves
+    // regardless of the walk's 32-hop budget (Linux SYMLOOP_MAX is 40; macOS/BSD SYMLOOP_MAX is 32, so the
+    // OS kernel itself refuses a 40-link chain with ELOOP on macOS). Assert the host connector agrees with
+    // the platform AND pin the one-attestation property directly via a canonicalising connector on the 40-link
+    // chain so the invariant is verified on every OS.
+    const longPath = p(...long.split('/'));
+    const hostResult = await realpathSafe(sandbox(), longPath, nodePath);
+    const platformLong = await platformAnswer(longPath);
+    if (platformLong !== undefined) {
+      expect(hostResult.ok, 'a 40-link chain is canonicalised by the connector in one call').toBe(true);
+      expect(okPath(hostResult)).toBe(p('chain', 'end.txt'));
+    } else {
+      expect(hostResult.ok, 'when the platform itself refuses a 40-link chain (ELOOP), realpathSafe fails closed').toBe(false);
+    }
+    const oneCallConnector = {
+      ...(createHostSandbox({ cwd: dir }) as unknown as Record<string, unknown>),
+      realpath: async (target: string) => (target === longPath ? p('chain', 'end.txt') : fs.promises.realpath(target)),
+    } as unknown as SandboxApi;
+    const oneCallResult = await realpathSafe(oneCallConnector, longPath, nodePath);
+    expect(oneCallResult.ok, 'a connector that canonicalises a 40-link chain in one call bypasses the 32-hop walk budget').toBe(true);
+    expect(okPath(oneCallResult)).toBe(p('chain', 'end.txt'));
 
     // ...whereas a chain the PLATFORM refuses (ELOOP) refuses here too, so the outcome is still fail-closed.
     const tooLong = await buildChain(100, 'chain2');

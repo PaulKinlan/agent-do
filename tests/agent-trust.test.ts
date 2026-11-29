@@ -71,7 +71,7 @@ async function capture(run: (write: (chunk: string) => void) => Promise<unknown>
 beforeEach(async () => {
   originalCwd = process.cwd();
   originalStoreEnv = process.env[TRUST_STORE_ENV];
-  testDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'agent-do-trust-'));
+  testDir = await fs.promises.realpath(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'agent-do-trust-')));
   process.chdir(testDir);
   process.env[TRUST_STORE_ENV] = storeFile();
 });

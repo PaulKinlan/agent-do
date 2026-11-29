@@ -164,7 +164,7 @@ describe('sandbox-backed workspaces canonicalise on the substrate (agent-do-kov)
   });
 
   beforeEach(async () => {
-    physical = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'agent-do-substrate-'));
+    physical = await fs.promises.realpath(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'agent-do-substrate-')));
   });
 
   afterEach(async () => {

@@ -23,6 +23,19 @@ const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ROOTS: string[] = [];
 
 /**
+ * Prefer bash >= 4 when available (macOS ships /bin/bash 3.2, which lacks BASH_XTRACEFD added in bash 4.1).
+ * On Linux CI, `bash` is already >= 5 so this resolves directly to `'bash'`.
+ */
+const BASH4 = (() => {
+  for (const candidate of ['/opt/homebrew/bin/bash', '/usr/local/bin/bash', 'bash']) {
+    if (candidate !== 'bash' && !existsSync(candidate)) continue;
+    const probe = spawnSync(candidate, ['-c', 'echo "${BASH_VERSINFO[0]}"'], { encoding: 'utf8' });
+    if (probe.status === 0 && Number(probe.stdout.trim()) >= 4) return candidate;
+  }
+  return 'bash';
+})();
+
+/**
  * Every test in this file that spawns a gate runs bash, node and a stub runner: the cost belongs to the
  * machine, not to the assertion. Vitest's 5 s default turned three of them red in a full gate on this
  * 2-vCPU VM while they pass in under a second alone (agent-do-c26), so each describe that spawns declares
@@ -394,7 +407,7 @@ function readBound(conf: string, name: string): number {
     // conf nothing it can reopen. Nonce mark, first one wins, and the shell closes both fds before it exits, so every
     // forgery that arrives late loses (agent-do-l7at).
     const sourced = spawnSync(
-      'bash',
+      BASH4,
       [
         '-c',
         `BASH_XTRACEFD=3; printf 'BEGIN ${nonce}' >&3; set -x; . "$1"; ` +
@@ -420,7 +433,7 @@ function readBound(conf: string, name: string): number {
     const probed = traced > 1
       ? { status: 0, stderr: '' }
       : spawnSync(
-          'bash',
+          BASH4,
           ['-c', `${name}=__readbound; readonly ${name}; set +e; . "$1"`, 'readbound', file],
           { encoding: 'utf8', timeout: 10_000, cwd: dir, stdio: ['ignore', 'ignore', 'pipe'] },
         );
@@ -675,7 +688,7 @@ describe('tools/fast-gate.sh — a batch-bound kill with no report is unknown, n
     // The boundary of the arm above: a report that EXISTS is evidence, so its statuses print and the kill
     // keeps the run untrusted (FAIL) rather than swallowing them into an unknown.
     const fx = fixture({ stub: stubBody().replace('exit $rc', 'sleep 30\nexit $rc') });
-    const { status, out } = runGate(fx, ['--changed', 'src/a.ts'], { SUITE_BOUND: '1' });
+    const { status, out } = runGate(fx, ['--changed', 'src/a.ts'], { SUITE_BOUND: '3' });
     expect(out).toContain('fast-gate: passed: tests/a.test.ts');
     expect(out).toContain('fast-gate: passed: tests/b.test.ts');
     expect(out).toContain('the run is not trustworthy');
@@ -934,7 +947,7 @@ describe('readBound — a duplicated bound cannot hide behind a shape bash honou
     //      path for /proc/self/fd to give back. These three shapes each try to append a winning mark after ours
     //      (agent-do-l7at): through the open fd from an exit trap, through a duplicate the conf saved first, and through
     //      the path read out of /proc/self/fd.
-    const nonceFromProc = String.raw`_n=$(tr '\0' '\n' < /proc/$$/cmdline | grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | head -1)`;
+    const nonceFromProc = String.raw`_n=$( { [ -r /proc/$$/cmdline ] && tr '\0' '\n' < /proc/$$/cmdline || ps -ww -p $$ -o args=; } | grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | head -1)`;
     expect(readBound(`CHECK_TIMEOUT=600\n${nonceFromProc}\ntrap 'printf "\\nVALUE $_n 9999" >&4' EXIT\n`, 'CHECK_TIMEOUT')).toBe(600);
     expect(readBound(`CHECK_TIMEOUT=600\nexec 5>&4\n${nonceFromProc}\ntrap 'printf "\\nVALUE $_n 9999" >&5' EXIT\n`, 'CHECK_TIMEOUT')).toBe(600);
     expect(readBound(`CHECK_TIMEOUT=600\nexec 5>&4\n_p=$(readlink /proc/self/fd/5)\n${nonceFromProc}\ntrap 'printf "\\nVALUE $_n 9999" >"$_p"' EXIT\n`, 'CHECK_TIMEOUT')).toBe(600);
