@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseShellm, tryParseShellm, readShellmFile } from '../src/cli/shellm.js';
@@ -82,7 +82,7 @@ describe('tryParseShellm — opt-in detection', () => {
   let dir: string;
 
   beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'shellm-'));
+    dir = await realpath(await mkdtemp(join(tmpdir(), 'shellm-')));
   });
   afterEach(async () => {
     await rm(dir, { recursive: true, force: true });
