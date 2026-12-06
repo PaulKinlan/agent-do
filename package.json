@@ -65,12 +65,12 @@
     "prepublishOnly": "npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "^4.0.25",
-    "@ai-sdk/google": "^4.0.29",
-    "@ai-sdk/openai": "^4.0.25",
+    "@ai-sdk/anthropic": "^4.0.113",
+    "@ai-sdk/google": "^4.0.130",
+    "@ai-sdk/openai": "^4.0.128",
     "@modelcontextprotocol/sdk": "^1.30.0",
-    "ai": "^7.0.44",
-    "ignore": "^7.0.5",
+    "ai": "^7.0.188",
+    "ignore": "^7.0.17",
     "yaml": "^2.9.0",
     "zod": "^4.4.3"
   },
@@ -91,14 +91,14 @@
     }
   },
   "devDependencies": {
-    "@changesets/changelog-github": "^1.0.1",
-    "@changesets/cli": "^3.0.3",
-    "@types/node": "^26.6.6",
+    "@changesets/changelog-github": "^2.0.0",
+    "@changesets/cli": "^3.1.0",
+    "@types/node": "^26.6.11",
     "agent-do-changelog-formatter": "file:./scripts/changelog-formatter",
     "tsx": "^4.0.0",
     "typedoc": "^0.28.0",
     "typedoc-plugin-markdown": "^4.14.1",
-    "typescript": "^6.0.3",
-    "vitest": "^4.1.11"
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
   }
 }
